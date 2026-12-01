@@ -24,9 +24,34 @@ def cpf_valido(cpf):
 
 # cada cliente guarda nome e cpf, agora num objeto em vez de dicionário
 class Cliente:
-    def __init__(self, nome, cpf):
+    def __init__(self, nome, cpf, telefone='', email=''):
         self.nome = nome
         self.cpf = cpf
+        self.telefone = telefone
+        self.email = email
+        self.contas = []
+
+    def atualizarCadastro(self, nome=None, telefone=None, email=None):
+        if nome is not None:
+            self.nome = nome
+        if telefone is not None:
+            self.telefone = telefone
+        if email is not None:
+            self.email = email
+
+    def adicionarConta(self, conta):
+        if conta not in self.contas:
+            self.contas.append(conta)
+
+    def removerConta(self, numeroConta):
+        for conta in self.contas:
+            if str(conta.numero) == str(numeroConta):
+                self.contas.remove(conta)
+                return True
+        return False
+
+    def getContas(self):
+        return self.contas.copy()
 
     # pega só o primeiro nome pra aparecer no olá do painel
     def primeiro_nome(self):
@@ -39,4 +64,5 @@ class Cliente:
 
     # o json não salva o objeto direto, então monta um dicionário com os dados
     def para_dicionario(self):
-        return {'Nome': self.nome, 'CPF': self.cpf}
+        return {'Nome': self.nome, 'CPF': self.cpf,
+                'telefone': self.telefone, 'email': self.email}
