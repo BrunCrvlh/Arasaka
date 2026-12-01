@@ -25,10 +25,40 @@ class RepositorioJSON:
     # abre o arquivo e reconstrói o banco; se ainda não tem arquivo, começa vazio
     def carregar(self):
         banco = Banco('Arasaka Bank')
-        if not os.path.exists(self.caminho) or os.path.getsize(self.caminho) == 0:
+        dados = None
+        caminho_leitura = self.caminho
+        if not os.path.exists(caminho_leitura) and os.path.basename(caminho_leitura) == 'dados_locais.json':
+            caminho_legado = os.path.join(os.path.dirname(os.path.abspath(caminho_leitura)), 'dados.json')
+            if os.path.exists(caminho_legado):
+                caminho_leitura = caminho_legado
+        if os.path.exists(caminho_leitura) and os.path.getsize(caminho_leitura) > 0:
+            with open(caminho_leitura, 'r', encoding='utf-8') as arquivo:
+                dados = json.load(arquivo)
+
+        # o arquivo do professor fica local, porque tem dados pessoais dos clientes
+        pasta = os.path.dirname(os.path.abspath(self.caminho))
+        caminho_professor = os.path.join(pasta, 'dados_bancarios.json')
+        banco_vazio = dados is None or dados == [[], [], []]
+        if not banco_vazio and type(dados) == dict:
+            banco_vazio = (len(dados.get('clientes', [])) == 0 and
+                           len(dados.get('agencias', [])) == 0 and
+                           len(dados.get('contas', [])) == 0)
+        usa_dados_do_professor = os.path.basename(self.caminho) in [
+            'dados_locais.json', 'dados.json'
+        ]
+        if banco_vazio and usa_dados_do_professor and os.path.exists(caminho_professor):
+            with open(caminho_professor, 'r', encoding='utf-8') as arquivo:
+                dados_professor = json.load(arquivo)
+            banco.importar_dados_bancarios(dados_professor)
+            for conta in banco.listar_contas():
+                if conta.tipo == 'poupanca':
+                    conta.completar_rendimentos_historicos()
+            # o primeiro salvamento acontece quando o programa fechar
+            self.caminho = os.path.join(pasta, 'dados_locais.json')
             return banco
-        with open(self.caminho, 'r', encoding='utf-8') as arquivo:
-            dados = json.load(arquivo)
+
+        if dados is None:
+            return banco
         # o json antigo era uma lista com três listas dentro, isso aqui então é pra ainda aceitar ele
         antigo = type(dados) == list
         if antigo:
@@ -36,7 +66,7 @@ class RepositorioJSON:
         else:
             clientes, agencias, contas = dados['clientes'], dados['agencias'], dados['contas']
         for cliente in clientes:
-            banco.cadastrar_cliente(cliente['Nome'], cliente['CPF'])
+            banco.restaurar_cliente(cliente)
         for agencia in agencias:
             banco.cadastrar_agencia(agencia['Codigo da agencia'],
                                     agencia['Nome da agencia'], agencia['Cidade'])
