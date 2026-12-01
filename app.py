@@ -1,7 +1,8 @@
+import atexit
 import os
 from flask import Flask, render_template, request, redirect, url_for, flash, session
 from dados_no_json import RepositorioJSON
-from conta import brl, ler_valor
+from conta import brl, ler_valor, ContaPoupanca
 
 
 # monta o flask e carrega o banco antes de abrir as páginas
@@ -10,7 +11,8 @@ def criar_app(caminho_dados=None):
     app.secret_key = 'arasaka-projeto-academico-local'
     app.config['ADMIN_SENHA'] = 'arasaka'
     if caminho_dados is None:
-        caminho_dados = os.path.join(os.path.dirname(__file__), 'dados.json')
+        pasta_projeto = os.path.dirname(__file__)
+        caminho_dados = os.path.join(pasta_projeto, 'dados_locais.json')
     repositorio = RepositorioJSON(caminho_dados)
     banco = repositorio.carregar()
     if len(banco.listar_agencias()) == 0:
@@ -19,11 +21,13 @@ def criar_app(caminho_dados=None):
     app.banco = banco
     app.repositorio = repositorio
     app.add_template_filter(brl, 'brl')
+    atexit.register(repositorio.salvar, banco)
 
-    # pega o número salvo na sessão e procura a conta dele
+    # eessas funções ajudam a conferir o acesso às páginas.
+    # pega o número da conta e procura no banco.
     def conta_logada():
         return banco.buscar_conta(session.get('numero'))
-
+ # essas duas funcoes de abaixo mostram uma mensagem e redirecionam para a tela de entrada quando alguém tenta acessar uma página sem estar autenticado
     def exigir_login():
         flash('Entre na sua conta para continuar.', 'erro')
         return redirect(url_for('entrar'))
@@ -31,6 +35,8 @@ def criar_app(caminho_dados=None):
     def exigir_gerencia():
         flash('Entre na gerência para continuar.', 'erro')
         return redirect(url_for('admin_entrar'))
+
+   
 
     @app.route('/')
     def index():
@@ -51,11 +57,11 @@ def criar_app(caminho_dados=None):
             if conta is None:
                 flash(mensagem, 'erro')
             else:
-                repositorio.salvar(banco)
                 flash('Conta ' + str(conta.numero) + ' aberta! Entre com seu login e senha.', 'ok')
                 return redirect(url_for('entrar'))
         return render_template('abrir_conta.html', agencias=banco.listar_agencias(), pagina='abrir')
-
+        
+# associa um endereço do site a uma função Python
     @app.route('/entrar', methods=['GET', 'POST'])
     def entrar():
         if request.method == 'POST':
@@ -84,7 +90,22 @@ def criar_app(caminho_dados=None):
         return render_template('painel.html', conta=conta, pagina='painel',
             entradas=entradas, saidas=saidas, ultimos=conta.consultar_extrato()[-5:][::-1])
 
-    # olha qual operação veio do formulário, confere os dados e chama o método da conta
+    @app.route('/rendimento', methods=['POST'])
+    def aplicar_rendimento():
+        conta = conta_logada()
+        if conta is None:
+            return exigir_login()
+        if not isinstance(conta, ContaPoupanca):
+            flash('O rendimento mensal está disponível apenas na poupança.', 'erro')
+        else:
+            rendimento = conta.aplicar_rendimento()
+            if rendimento > 0:
+                flash('Rendimento do mês aplicado: ' + brl(rendimento) + '.', 'ok')
+            else:
+                flash('O rendimento deste mês já foi aplicado ou o saldo ainda não gera rendimento.', 'erro')
+        return redirect(url_for('painel'))
+
+    # olha qual operação veio do formulario, confere os dados e chama o método da conta
     @app.route('/operacoes', methods=['GET', 'POST'])
     def operacoes():
         conta = conta_logada()
@@ -101,13 +122,11 @@ def criar_app(caminho_dados=None):
                 flash('Senha de confirmação incorreta. Nenhum valor foi movimentado.', 'erro')
             elif operacao == 'depositar':
                 if conta.depositar(valor):
-                    repositorio.salvar(banco)
                     flash('Depósito de ' + brl(valor) + ' realizado.', 'ok')
                 else:
                     flash('Não foi possível realizar o depósito.', 'erro')
             elif operacao == 'sacar':
                 if conta.sacar(valor):
-                    repositorio.salvar(banco)
                     flash('Saque de ' + brl(valor) + ' realizado.', 'ok')
                 else:
                     flash('Saldo insuficiente para este saque.', 'erro')
@@ -121,7 +140,6 @@ def criar_app(caminho_dados=None):
                 elif destino is conta:
                     flash('Escolha uma conta diferente da sua para transferir.', 'erro')
                 elif banco.transferir(conta.numero, destino.numero, valor):
-                    repositorio.salvar(banco)
                     flash(brl(valor) + ' transferidos para ' + destino.cliente.nome +
                           ' · Conta ' + str(destino.numero) + '.', 'ok')
                 else:
@@ -165,19 +183,10 @@ def criar_app(caminho_dados=None):
             qtd_agencias=len(banco.listar_agencias()), total=banco.montante_total(),
             por_agencia=banco.resumo_agencias())
 
-    @app.route('/admin/agencias', methods=['GET', 'POST'])
+    @app.route('/admin/agencias')
     def admin_agencias():
         if not session.get('admin'):
             return exigir_gerencia()
-        if request.method == 'POST':
-            agencia = banco.cadastrar_agencia(request.form.get('codigo', ''),
-                request.form.get('nome', ''), request.form.get('cidade', ''))
-            if agencia is None:
-                flash('Preencha todos os campos e escolha um código ainda não cadastrado.', 'erro')
-            else:
-                repositorio.salvar(banco)
-                flash('Agência cadastrada com sucesso.', 'ok')
-                return redirect(url_for('admin_agencias'))
         return render_template('admin_agencias.html', agencias=banco.listar_agencias(), pagina='agencias')
 
     @app.route('/admin/clientes')
@@ -198,3 +207,6 @@ def criar_app(caminho_dados=None):
 
 
 app = criar_app()
+
+if __name__ == '__main__':
+    app.run(debug=True, use_reloader=False)
