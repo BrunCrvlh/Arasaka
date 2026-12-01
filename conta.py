@@ -3,8 +3,6 @@ from cliente import Cliente, limpar_cpf, cpf_valido
 from agencia import Agencia
 from abc import ABC, abstractmethod
 
-#mexi na UFS, to tentando no freestyle, talvez de merda
-
 # mexi em coisa pra carai aqui
 # essas funções ajeitam o valor que vem do formulário e como ele aparece no site
 def ler_valor(texto):
@@ -68,8 +66,7 @@ class Movimentacao:
 
 # essa é a base dos dois tipos de conta, com as operações que eles têm em comum e conta herda ABC por ser uma classe abstrata.
 class Conta(ABC):
-    def __init__(self, numero, cliente, agencia, login, senha):
-        agencia,login = '', senha=''):
+    def __init__(self, numero, cliente, agencia, login='', senha=''):
         self.numero = str(numero)
         # aqui ficam o cliente e a agência da conta, os dois já são objetos
         self.cliente = cliente
@@ -83,14 +80,7 @@ class Conta(ABC):
 
     # compara com a senha dessa conta
     def autenticar(self, senha):
-        return self.login != '' and
-    self.__senha == senha
-
-    def getSaldo(self):
-        return self.consultar_saldo()
-
-    def restaurar_saldo(self, saldo):
-        self.__saldo = saldo
+        return self.login != '' and self.__senha == senha
 
     def consultar_saldo(self):
         return self.__saldo
@@ -103,6 +93,9 @@ class Conta(ABC):
     def registrar(self, tipo, valor, descricao):
         movimento = Movimentacao(tipo, valor, descricao, saldo_apos = self.__saldo)
         self.__extrato.append(movimento)
+
+    def getSaldo(self):
+        return self.consultar_saldo()
 
     # se o valor for válido, soma no saldo e guarda no extrato
     def depositar(self, valor):
@@ -135,6 +128,10 @@ class Conta(ABC):
     def descricao_tipo(self):
         return 'Conta para organizar seu dinheiro.'
 
+    def restaurar_saldo(self, saldo):
+        # usado para reconstruir saldo importado ou registrar cheque especial
+        self.__saldo = saldo
+
     def restaurar_historico(self, saldo, movimentos):
         # isso aqui é só pra trazer de volta o que já tava salvo no json
         # não registra depósito de novo, senão ia duplicar o histórico toda vez que abrisse
@@ -145,30 +142,55 @@ class Conta(ABC):
         movimentos = []
         for movimento in self.__extrato:
             movimentos.append(movimento.para_dicionario())
-            
-        dados = {'numero': self.numero, 'cpf': self.cliente.cpf, 'codigo_agencia': self.agencia.codigo, 'login':self.login, 'senha':self.__senha, 'tipo':self.tipo, 'saldo': self.__saldo. 'extrato':movimentos}
-        
+        dados = {'numero': self.numero, 'cpf': self.cliente.cpf,
+                 'codigo_agencia': self.agencia.codigo, 'login': self.login,
+                 'senha': self.__senha, 'tipo': self.tipo, 'saldo': self.__saldo,
+                 'extrato': movimentos}
         if isinstance(self, ContaPoupanca):
-            dados['taxaRendimento'] =
-            self.taxaRendimento
-        if isinstance(self,ContaCorrente):
-            dados['limiteChequeEspecial'] =
-        self.limiteChequeEspecial
-            dados['tarifaMensal'] = 
-        self.tarifaMensal
-            dados['chavesPix'] = 
-        self.chavesPix.copy()
-            
+            dados['taxaRendimento'] = self.taxaRendimento
+        if isinstance(self, ContaCorrente):
+            dados['limiteChequeEspecial'] = self.limiteChequeEspecial
+            dados['tarifaMensal'] = self.tarifaMensal
+            dados['chavesPix'] = self.chavesPix.copy()
         return dados
 
 
-# os dois tipos herdam de Conta e cada um muda a própria descrição
-# isso é o polimorfismo daqui: chama descricao_tipo igual, mas o texto depende do objeto
+# os dois tipos herdam de conta e cada um muda a própria descrição
+# isso é o polimorfismo daqui: chama descricao_tipo igual, mas o texto depende de objeto
 class ContaCorrente(Conta):
-    def __init__(self, numero, cliente, agencia, login, senha):
+    def __init__(self, numero, cliente, agencia, login='', senha='',
+                 limiteChequeEspecial=0, tarifaMensal=0, chavesPix=None):
         # o super chama o __init__ da Conta, aí não precisa copiar tudo de novo
         super().__init__(numero, cliente, agencia, login, senha)
         self.tipo = 'corrente'
+        self.limiteChequeEspecial = int(limiteChequeEspecial)
+        self.tarifaMensal = int(tarifaMensal)
+        self.chavesPix = [] if chavesPix is None else chavesPix.copy()
+
+    def sacar(self, valor):
+        saldo = self.consultar_saldo()
+        if not valor_valido(valor) or valor > saldo + self.limiteChequeEspecial:
+            return False
+        if valor <= saldo:
+            return super().sacar(valor)
+        self.restaurar_saldo(saldo - valor)
+        self.registrar('Saque', -valor, 'Saque usando cheque especial')
+        return True
+
+    def cobrarTarifaMensal(self):
+        if self.tarifaMensal <= 0:
+            return False
+        return self.sacar(self.tarifaMensal)
+
+    def emitirExtrato(self):
+        return self.consultar_extrato()
+
+    def cadastrarChavePix(self, chave):
+        chave = chave.strip()
+        if chave == '' or chave in self.chavesPix:
+            return False
+        self.chavesPix.append(chave)
+        return True
 
     def descricao_tipo(self):
         return 'Sua conta para depósitos, saques e transferências do dia a dia.'
@@ -185,32 +207,135 @@ class ContaCorrente(Conta):
             return True
     
 class ContaPoupanca(Conta):
-    def __init__(self, numero, cliente, agencia, login='', senha='', taxaRendimento=0,005):
+    def __init__(self, numero, cliente, agencia, login='', senha='', taxaRendimento=0.005):
         super().__init__(numero, cliente, agencia, login, senha)
         self.tipo = 'poupanca'
+        # no arquivo do professor, 0.005 representa 0,5% ao mês
         self.taxaRendimento = float(taxaRendimento)
 
     def descricao_tipo(self):
         return 'Poupança com rendimento mensal e histórico de movimentações.'
 
-    def aplicar_rendimento(self, data_referencia=None):
+    def aplicarRendimento(self, data_referencia=None):
         if data_referencia is None:
-            data_referencia = datatime.now().strftime('%Y-%m')
+            data_referencia = datetime.now().strftime('%Y-%m')
         else:
             data_referencia = str(data_referencia)[:7]
         for movimento in self.consultar_extrato():
-            if (movimento.tipo.upper() == 'RENDIMENTO' and str(movimento.data)[:7]  == data_referencia):
+            if (movimento.tipo.upper() == 'RENDIMENTO' and
+                    str(movimento.data)[:7] == data_referencia):
                 return 0
         saldo = self.consultar_saldo()
         if saldo <= 0 or self.taxaRendimento <= 0:
             return 0
-        rendimento = int(saldo + self.taxaRendimento + 0.5)
-        if rendimento
-            
+        rendimento = int(saldo * self.taxaRendimento + 0.5)
+        if rendimento > 0:
+            data = datetime.now().strftime('%Y-%m-%d')
+            movimentos = self.consultar_extrato()
+            movimentos.append(Movimentacao(
+                'RENDIMENTO', rendimento, 'Rendimento mensal da poupança',
+                data, saldo + rendimento))
+            self.restaurar_historico(saldo + rendimento, movimentos)
+        return rendimento
 
-    
-    def descricao_tipo(self):
-        return 'Separe uma reserva. Nesta simulação, não há rendimento automático.'
+    def completarRendimentosHistoricos(self):
+        # completa os meses sem rendimento, sem recalcular os valores que vieram no arquivo
+        movimentos_por_mes = {}
+        for movimento in self.consultar_extrato():
+            try:
+                data = datetime.strptime(str(movimento.data)[:10], '%Y-%m-%d')
+            except (TypeError, ValueError):
+                continue
+            mes = data.strftime('%Y-%m')
+            if mes not in movimentos_por_mes:
+                movimentos_por_mes[mes] = []
+            movimentos_por_mes[mes].append(movimento)
+
+        if len(movimentos_por_mes) == 0:
+            return 0
+
+        primeiro_mes = min(movimentos_por_mes)
+        ultimo_mes = max(movimentos_por_mes)
+        ano, mes = int(primeiro_mes[:4]), int(primeiro_mes[5:7])
+        saldo = 0
+        novo_extrato = []
+        quantidade_rendimentos = 0
+
+        while ano * 100 + mes <= int(ultimo_mes[:4]) * 100 + int(ultimo_mes[5:7]):
+            chave_mes = str(ano) + '-' + str(mes).zfill(2)
+            movimentos = movimentos_por_mes.get(chave_mes, [])
+            movimentos.sort(key=lambda item: item.data)
+            tem_rendimento = False
+
+            for movimento in movimentos:
+                saldo += movimento.valor
+                movimento.saldo_apos = saldo
+                novo_extrato.append(movimento)
+                if movimento.tipo.upper() == 'RENDIMENTO':
+                    tem_rendimento = True
+
+            if not tem_rendimento and saldo > 0 and self.taxaRendimento > 0:
+                rendimento = int(saldo * self.taxaRendimento + 0.5)
+                if rendimento > 0:
+                    saldo += rendimento
+                    ultimo_dia = 31
+                    if mes in [4, 6, 9, 11]:
+                        ultimo_dia = 30
+                    elif mes == 2:
+                        ultimo_dia = 29 if ano % 4 == 0 and (ano % 100 != 0 or ano % 400 == 0) else 28
+                    data_rendimento = chave_mes + '-' + str(ultimo_dia).zfill(2)
+                    novo_extrato.append(Movimentacao(
+                        'RENDIMENTO', rendimento, 'Rendimento mensal da poupança',
+                        data_rendimento, saldo))
+                    quantidade_rendimentos += 1
+
+            mes += 1
+            if mes > 12:
+                mes = 1
+                ano += 1
+
+        self.restaurar_historico(saldo, novo_extrato)
+        return quantidade_rendimentos
+
+    def consultarProjecaoRendimento(self, meses):
+        if type(meses) != int or meses < 0:
+            return None
+        saldo = self.consultar_saldo()
+        for mes in range(meses):
+            saldo = int(saldo * (1 + self.taxaRendimento) + 0.5)
+        return saldo
+
+    def rendimento_total(self):
+        total = 0
+        for movimento in self.consultar_extrato():
+            if movimento.tipo.upper() == 'RENDIMENTO':
+                total += movimento.valor
+        return total
+
+    def resgateTotal(self):
+        saldo = self.consultar_saldo()
+        if saldo <= 0:
+            return False
+        return self.sacar(saldo)
+
+    # nomes em snake_case para o resto do site continuar simples
+    def aplicar_rendimento(self):
+        return self.aplicarRendimento()
+
+    def completar_rendimentos_historicos(self):
+        return self.completarRendimentosHistoricos()
+
+    def consultar_projecao_rendimento(self, meses):
+        return self.consultarProjecaoRendimento(meses)
+
+    def resgatar_total(self):
+        return self.resgateTotal()
+
+class ResumoAgencia:
+    def __init__(self, agencia, quantidade, total):
+        self.agencia = agencia
+        self.quantidade = quantidade
+        self.total = total
 
 
 # o banco junta os clientes, agências e contas pra não ficar tudo solto no app
@@ -244,14 +369,14 @@ class Banco:
 
     def buscar_agencia(self, codigo):
         for agencia in self.__agencias:
-            if agencia.codigo == codigo:
+            if str(agencia.codigo) == str(codigo):
                 return agencia
         return None
 
     # procura a conta pelo número e devolve None se não achar
     def buscar_conta(self, numero):
         for conta in self.__contas:
-            if conta.numero == numero:
+            if str(conta.numero) == str(numero):
                 return conta
         return None
 
@@ -261,20 +386,30 @@ class Banco:
                 return conta
         return None
 
-    def cadastrar_cliente(self, nome, cpf):
+    def cadastrar_cliente(self, nome, cpf, telefone='', email=''):
         nome = nome.strip()
         cpf = limpar_cpf(cpf)
         if nome == '' or not cpf_valido(cpf) or self.buscar_cliente(cpf) is not None:
             return None
-        cliente = Cliente(nome, cpf)
+        cliente = Cliente(nome, cpf, telefone, email)
         self.__clientes.append(cliente)
+        return cliente
+
+    def restaurar_cliente(self, dados):
+        # aqui os dados já vieram do arquivo local, não é um cadastro pelo formulário caso pareça
+        cpf = limpar_cpf(dados['CPF'])
+        cliente = self.buscar_cliente(cpf)
+        if cliente is None:
+            cliente = Cliente(dados['Nome'], cpf, dados.get('telefone', ''),
+                              dados.get('email', ''))
+            self.__clientes.append(cliente)
         return cliente
 
     def cadastrar_agencia(self, codigo, nome, cidade):
         codigo, nome, cidade = codigo.strip(), nome.strip(), cidade.strip()
         if codigo == '' or nome == '' or cidade == '':
             return None
-        if self.buscar_agencia(codigo) is not None:
+        if len(self.__agencias) > 0:
             return None
         agencia = Agencia(codigo, nome, cidade)
         self.__agencias.append(agencia)
@@ -297,13 +432,73 @@ class Banco:
         cliente = self.buscar_cliente(cpf)
         if cliente is None:
             cliente = self.cadastrar_cliente(nome, cpf)
-        if tipo == 'corrente':
+        if tipo in ['corrente', 'ContaCorrente']:
             conta = ContaCorrente(self.__proximo_numero, cliente, agencia, login, senha)
         else:
             conta = ContaPoupanca(self.__proximo_numero, cliente, agencia, login, senha)
         self.__contas.append(conta)
+        cliente.adicionarConta(conta)
+        agencia.adicionarCliente(cliente)
         self.__proximo_numero += 1
         return conta, 'Conta aberta com sucesso.'
+
+    def importar_dados_bancarios(self, dados):
+        # no projeto vamos usar uma agência só, mas manter os clientes e as contas do arquivo.
+        if len(dados) == 0:
+            return self
+
+        dados_agencia = dados[0]
+        agencia = Agencia(dados_agencia['numero'], dados_agencia['nome'],
+                          dados_agencia.get('endereco', ''))
+        self.__agencias.append(agencia)
+        maior_numero = 0
+
+        for dados_agencia in dados:
+            for dados_cliente in dados_agencia.get('clientes', []):
+                cpf = limpar_cpf(dados_cliente.get('cpf', ''))
+                cliente = self.buscar_cliente(cpf)
+                if cliente is None:
+                    cliente = Cliente(dados_cliente.get('nome', ''), cpf,
+                                      dados_cliente.get('telefone', ''),
+                                      dados_cliente.get('email', ''))
+                    self.__clientes.append(cliente)
+                agencia.adicionarCliente(cliente)
+
+                for dados_conta in dados_cliente.get('contas', []):
+                    numero = str(dados_conta['numero'])
+                    login = dados_conta.get('login', '')
+                    senha = dados_conta.get('senha', '')
+                    if dados_conta.get('tipo') == 'ContaPoupanca':
+                        conta = ContaPoupanca(numero, cliente, agencia, login, senha,
+                                              dados_conta.get('taxaRendimento', 0.005))
+                    elif dados_conta.get('tipo') == 'ContaCorrente':
+                        conta = ContaCorrente(numero, cliente, agencia, login, senha,
+                            round(dados_conta.get('limiteChequeEspecial', 0) * 100),
+                            round(dados_conta.get('tarifaMensal', 0) * 100),
+                            dados_conta.get('chavesPix', []))
+                    else:
+                        continue
+
+                    movimentos = []
+                    saldo_calculado = 0
+                    for transacao in dados_conta.get('transacoes', []):
+                        valor = round(float(transacao.get('valor', 0)) * 100)
+                        tipo_mov = transacao.get('tipo', 'MOVIMENTAÇÃO')
+                        if tipo_mov in ['SAQUE', 'PIX_ENVIADO', 'PAGAMENTO']:
+                            valor = -valor
+                        saldo_calculado += valor
+                        movimentos.append(Movimentacao(
+                            tipo_mov, valor, tipo_mov.replace('_', ' ').capitalize(),
+                            transacao.get('data'), saldo_calculado))
+                    saldo = round(float(dados_conta.get('saldo', 0)) * 100)
+                    conta.restaurar_historico(saldo, movimentos)
+                    self.__contas.append(conta)
+                    cliente.adicionarConta(conta)
+                    if conta.numero.isdigit() and int(conta.numero) > maior_numero:
+                        maior_numero = int(conta.numero)
+
+        self.__proximo_numero = maior_numero + 1
+        return self
 
     def autenticar(self, login, senha):
         conta = self.buscar_login(login.strip())
@@ -337,21 +532,33 @@ class Banco:
                 if conta.agencia is agencia:
                     quantidade += 1
                     total += conta.consultar_saldo()
-            resumo.append({'agencia': agencia, 'quantidade': quantidade, 'total': total})
+            resumo.append(ResumoAgencia(agencia, quantidade, total))
         return resumo
 
     def restaurar_conta(self, dados):
         # pega os dados do json e monta a conta de novo como objeto
         cliente = self.buscar_cliente(dados['cpf'])
-        if cliente is None or self.buscar_conta(dados['numero']) is not None:
+        agencia = self.buscar_agencia(dados['codigo_agencia'])
+        if agencia is None and len(self.__agencias) == 1:
+            agencia = self.__agencias[0]
+        if (cliente is None or agencia is None or
+                self.buscar_conta(dados['numero']) is not None):
             return None
-        conta, mensagem = self.abrir_conta(cliente.nome, cliente.cpf,
-            dados['codigo_agencia'], dados['login'], dados['senha'], dados['tipo'])
-        if conta is not None:
-            conta.numero = dados['numero']
-            maior = 0
-            for cadastrada in self.__contas:
-                if cadastrada.numero > maior:
-                    maior = cadastrada.numero
-            self.__proximo_numero = maior + 1
+        tipo = dados['tipo']
+        if tipo in ['poupanca', 'ContaPoupanca']:
+            conta = ContaPoupanca(dados['numero'], cliente, agencia,
+                dados.get('login', ''), dados.get('senha', ''),
+                dados.get('taxaRendimento', 0.005))
+        elif tipo in ['corrente', 'ContaCorrente']:
+            conta = ContaCorrente(dados['numero'], cliente, agencia,
+                dados.get('login', ''), dados.get('senha', ''),
+                dados.get('limiteChequeEspecial', 0),
+                dados.get('tarifaMensal', 0), dados.get('chavesPix', []))
+        else:
+            return None
+        self.__contas.append(conta)
+        cliente.adicionarConta(conta)
+        agencia.adicionarCliente(cliente)
+        if conta.numero.isdigit() and int(conta.numero) >= self.__proximo_numero:
+            self.__proximo_numero = int(conta.numero) + 1
         return conta
