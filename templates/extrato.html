@@ -1,4 +1,51 @@
 {% extends 'base.html' %}
-{% block conteudo %}<div class="titulo-linha"><div><p class="sobretitulo">EXTRATO</p><h1>Cada movimento, bem explicado.</h1><p>Conta {{ conta.numero }} · {{ conta.cliente.nome }} · Agência {{ conta.agencia.codigo }}</p></div><div class="saldo-mini"><small>Saldo atual</small><strong>{{ conta.consultar_saldo()|brl }}</strong></div></div>
-<section class="card"><div class="titulo-linha"><h2>Histórico da conta</h2><form class="filtro" method="get"><label for="tipo">Exibir</label><select id="tipo" name="tipo"><option value="">Todas as movimentações</option><option value="entradas" {{ 'selected' if filtro == 'entradas' }}>Somente entradas</option><option value="saidas" {{ 'selected' if filtro == 'saidas' }}>Somente saídas</option></select><button class="btn secundario pequeno" type="submit">Filtrar</button></form></div>{% if linhas %}<div class="tabela-scroll"><table><caption class="sr-only">Movimentações da conta</caption><thead><tr><th>Movimentação</th><th>Data e hora</th><th class="direita">Valor</th></tr></thead><tbody>{% for m in linhas %}<tr><td><div class="mov-celula"><span class="mini-icone {{ 'pos' if m.entrada() else 'neg' }}">{{ '↓' if m.entrada() else '↑' }}</span><div><strong>{{ m.tipo }}</strong><small>{{ m.descricao }}</small></div></div></td><td class="mut">{{ m.data }}</td><td class="direita valor {{ 'pos' if m.entrada() else 'neg' }}">{{ '+' if m.entrada() }}{{ m.valor|brl }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<div class="vazio"><span class="icone">≡</span><h3>Nenhuma movimentação por aqui.</h3><p>Depósitos, saques e transferências aparecerão neste espaço.</p><a class="link" href="{{ url_for('operacoes', acao='depositar') }}">Fazer um depósito →</a></div>{% endif %}
-</section><p class="mut">Entradas aumentam o saldo. Saídas diminuem o saldo. As movimentações mais recentes aparecem primeiro.</p>{% endblock %}
+{% block conteudo %}
+{% if pagina == 'contas' %}
+  <p><a class="link" href="{{ url_for('admin_contas') }}">← Voltar para contas</a></p>
+{% endif %}
+
+<div class="titulo-linha">
+  <div><h1>Extrato da conta {{ conta.numero }}</h1><p>{{ conta.cliente.nome }} · Agência {{ conta.agencia.codigo }}</p></div>
+  <div class="saldo-mini"><small>Saldo atual</small><strong>{{ conta.consultar_saldo()|brl }}</strong></div>
+</div>
+
+<section class="card">
+  <div class="titulo-linha">
+    <h2>Histórico da conta</h2>
+    <form class="filtro" method="get">
+      <label for="tipo">Exibir</label>
+      <select id="tipo" name="tipo">
+        <option value="">Todas as movimentações</option>
+        <option value="entradas" {{ 'selected' if filtro == 'entradas' }}>Somente entradas</option>
+        <option value="saidas" {{ 'selected' if filtro == 'saidas' }}>Somente saídas</option>
+      </select>
+      <button class="btn secundario pequeno" type="submit">Filtrar</button>
+    </form>
+  </div>
+
+  {% if linhas %}
+    <div class="tabela-scroll"><table>
+      <caption class="sr-only">Movimentações da conta {{ conta.numero }}</caption>
+      <thead><tr><th>Movimentação</th><th>Entrada / saída</th><th>Data</th><th class="direita">Valor</th></tr></thead>
+      <tbody>
+        {% for m in linhas %}
+          {% set entrada = m.entrada() %}
+          <tr>
+            <td><strong>{{ m.tipo }}</strong><small>{{ m.descricao }}</small></td>
+            <td>{{ 'Entrada' if entrada else 'Saída' }}</td>
+            <td class="mut">{{ m.data }}</td>
+            <td class="direita valor {{ 'pos' if entrada else 'neg' }}">{{ '+' if entrada else '' }}{{ m.valor|brl }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+  {% else %}
+    <div class="vazio">
+      <p>{{ 'Nenhuma movimentação encontrada com esse filtro.' if filtro else 'Essa conta ainda não tem movimentações.' }}</p>
+      {% if pagina == 'extrato' and not filtro %}
+        <a class="link" href="{{ url_for('operacoes', acao='depositar') }}">Fazer um depósito →</a>
+      {% endif %}
+    </div>
+  {% endif %}
+</section>
+{% endblock %}
