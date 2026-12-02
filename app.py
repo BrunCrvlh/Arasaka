@@ -148,20 +148,46 @@ def criar_app(caminho_dados=None):
                 ['depositar', 'sacar', 'transferir'] else 'depositar'))
         return render_template('operacoes.html', conta=conta, pagina='operacoes')
 
-    # filtra pelo que entrou ou saiu, e mostra o mais recente primeiro
-    @app.route('/extrato')
+      @app.route('/extrato')
     def extrato():
         conta = conta_logada()
         if conta is None:
             return exigir_login()
+
+        return mostrar_extrato(conta, 'extrato')
+
+    @app.route('/admin/contas/<numero>/extrato')
+    def admin_extrato(numero):
+        if not session.get('admin'):
+            return exigir_gerencia()
+
+        conta = banco.buscar_conta(numero)
+        if conta is None:
+            flash('Conta não encontrada.', 'erro')
+            return redirect(url_for('admin_contas'))
+
+        return mostrar_extrato(conta, 'contas')
+
+    def mostrar_extrato(conta, pagina):
         filtro = request.args.get('tipo', '')
         linhas = []
+
+        # Percorre de trás pra frente pra mostrar o mais recente primeiro.
         for movimento in conta.consultar_extrato()[::-1]:
-            if filtro == '' or (filtro == 'entradas' and movimento.entrada()) or (
-                filtro == 'saidas' and not movimento.entrada()):
+            if filtro == '':
                 linhas.append(movimento)
-        return render_template('extrato.html', conta=conta, linhas=linhas,
-                               filtro=filtro, pagina='extrato')
+            elif filtro == 'entradas' and movimento.entrada():
+                linhas.append(movimento)
+            elif filtro == 'saidas' and not movimento.entrada():
+                linhas.append(movimento)
+
+        return render_template(
+            'extrato.html',
+            conta=conta,
+            linhas=linhas,
+            filtro=filtro,
+            pagina=pagina
+        )
 
     @app.route('/admin/entrar', methods=['GET', 'POST'])
     def admin_entrar():
