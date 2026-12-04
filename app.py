@@ -148,7 +148,7 @@ def criar_app(caminho_dados=None):
                 ['depositar', 'sacar', 'transferir'] else 'depositar'))
         return render_template('operacoes.html', conta=conta, pagina='operacoes')
 
-      @app.route('/extrato')
+    @app.route('/extrato')
     def extrato():
         conta = conta_logada()
         if conta is None:
