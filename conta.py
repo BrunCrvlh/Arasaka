@@ -409,8 +409,11 @@ class Banco:
         codigo, nome, cidade = codigo.strip(), nome.strip(), cidade.strip()
         if codigo == '' or nome == '' or cidade == '':
             return None
-        if len(self.__agencias) > 0:
+        if len(self.__agencias) >= 15:
             return None
+        for agencia in self.__agencias:
+            if agencia.codigo == codigo:
+                return None
         agencia = Agencia(codigo, nome, cidade)
         self.__agencias.append(agencia)
         return agencia
