@@ -32,7 +32,7 @@
           <th>Agência</th>
           <th>Tipo</th>
           <th class="direita">Saldo</th>
-          <th>Histórico</th>
+          <th>Ações</th>
         </tr>
       </thead>
       <tbody>
@@ -50,6 +50,15 @@
               <a class="link" href="{{ url_for('admin_extrato', numero=c.numero) }}">
                 Ver extrato
               </a>
+              <form method="post" action="{{ url_for('admin_abrir_conta', numero=c.numero) }}">
+                <button class="btn pequeno">Entrar na conta</button>
+              </form>
+              {% if c.consultar_saldo() == 0 %}
+              <form method="post" action="{{ url_for('admin_apagar_conta', numero=c.numero) }}"
+                    onsubmit="return confirm('Apagar esta conta e seu extrato?')">
+                <button class="link">Apagar conta</button>
+              </form>
+              {% endif %}
             </td>
           </tr>
         {% else %}
