@@ -1,3 +1,6 @@
+from relatorio import Relatorio
+import plotly
+from flask import send_from_directory
 import atexit
 import os
 from flask import Flask, render_template, request, redirect, url_for, flash, session
@@ -88,6 +91,38 @@ def criar_app(caminho_dados=None):
         entradas, saidas = conta.totais_movimentados()
         return render_template('painel.html', conta=conta, pagina='painel',
             entradas=entradas, saidas=saidas, ultimos=conta.consultar_extrato()[-5:][::-1])
+
+    @app.get('/relatorio')
+    def relatorio():
+        conta = conta_logada()
+        if conta is None:
+            return exigir_login()
+        dados = Relatorio(conta).gerar()
+        return render_template('relatorio.html', conta=conta, dados=dados)
+
+    @app.get('/graficos/plotly.js')
+    def plotly_js():
+        return send_from_directory(os.path.join(os.path.dirname(plotly.__file__), 'package_data'),
+                                   'plotly.min.js')
+
+    @app.post('/minha-conta/apagar')
+    def apagar_minha_conta():
+        conta = conta_logada()
+        if conta is None:
+            return exigir_login()
+        senha = request.form.get('senha', '')
+        autorizada = conta.autenticar(senha)
+        if session.get('admin'):
+            autorizada = senha == app.config['ADMIN_SENHA']
+        if not autorizada:
+            flash('Senha de confirmação incorreta.', 'erro')
+        elif banco.apagar_conta(conta.numero):
+            session.pop('numero', None)
+            flash('Conta ' + conta.numero + ' apagada.', 'ok')
+            return redirect(url_for('admin_contas' if session.get('admin') else 'index'))
+        else:
+            flash('Para apagar a conta, primeiro deixe o saldo zerado.', 'erro')
+        return redirect(url_for('painel'))
 
     @app.route('/rendimento', methods=['POST'])
     def aplicar_rendimento():
