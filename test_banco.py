@@ -3,12 +3,21 @@ import pytest
 from conta import Banco
 from cliente import Cliente
 from agencia import Agencia
-from conta import Conta, ContaCorrente, ContaPoupanca, ContaSalario
+from conta import Conta, ContaCorrente, ContaPoupanca
 from conta import Movimentacao
 from dados_no_json import RepositorioJSON
 from conta import ler_valor, brl
 from cliente import cpf_valido
-from app import criar_app
+
+
+@pytest.fixture(scope='session')
+def fabrica(tmp_path_factory):
+    # Importar o Flask também monta a aplicação padrão. Nos testes ela usa uma pasta temporária.
+    with pytest.MonkeyPatch.context() as config:
+        caminho = tmp_path_factory.mktemp('app') / 'dados_locais.json'
+        config.setenv('ARASAKA_DADOS', str(caminho))
+        from app import criar_app
+        yield criar_app
 
 
 @pytest.fixture
@@ -26,8 +35,8 @@ def abrir(banco, cpf='52998224725', login='ana', tipo='corrente', codigo='001'):
 
 
 @pytest.fixture
-def web(tmp_path):
-    app = criar_app(str(tmp_path / 'dados.json'))
+def web(tmp_path, fabrica):
+    app = fabrica(str(tmp_path / 'dados.json'))
     app.config['TESTING'] = True
     return app, app.test_client()
 
@@ -64,17 +73,15 @@ def test_objetos_e_composicao(banco):
 
 def test_heranca_e_polimorfismo(banco):
     corrente = abrir(banco)
-    poupanca = abrir(banco, login='reserva', tipo='poupança')
-    salario = abrir(banco, login='salario', tipo='salário')
+    poupanca = abrir(banco, login='reserva', tipo='poupanca')
     assert isinstance(corrente, ContaCorrente)
     assert isinstance(poupanca, ContaPoupanca)
-    assert isinstance(salario, ContaSalario)
     descricoes = set()
     for conta in banco.listar_contas():
         assert isinstance(conta, Conta)
         assert conta.depositar(100)
         descricoes.add(conta.descricao_tipo())
-    assert len(descricoes) == 3
+    assert len(descricoes) == 2
     assert len(banco.listar_clientes()) == 1
 
 
@@ -160,9 +167,9 @@ def test_transferencia_conserva_montante(banco):
     assert b.consultar_saldo() == 3550
     assert banco.montante_total() == 10000
     resumo = banco.resumo_agencias()
-    assert resumo[0]['total'] == 6450
-    assert resumo[1]['total'] == 3550
-    assert resumo[0]['quantidade'] == 1
+    assert resumo[0].total == 6450
+    assert resumo[1].total == 3550
+    assert resumo[0].quantidade == 1
     assert a.consultar_extrato()[-1].valor == -3550
     assert b.consultar_extrato()[-1].valor == 3550
 
@@ -176,20 +183,20 @@ def test_filtro_cpf(banco):
 
 
 def test_json_restaura_classes_referencias_e_numero(banco, tmp_path):
-    a = abrir(banco, tipo='poupança')
-    b = abrir(banco, login='outra', tipo='salário')
+    a = abrir(banco)
+    b = abrir(banco, login='outra', tipo='poupanca')
     a.depositar(500)
     a.transferir(b, 125)
     repo = RepositorioJSON(str(tmp_path / 'dados.json'))
     repo.salvar(banco)
     novo = repo.carregar()
-    assert isinstance(novo.buscar_conta(1), ContaPoupanca)
-    assert isinstance(novo.buscar_conta(2), ContaSalario)
+    assert isinstance(novo.buscar_conta(1), ContaCorrente)
+    assert isinstance(novo.buscar_conta(2), ContaPoupanca)
     assert novo.buscar_conta(1).cliente is novo.buscar_conta(2).cliente
     assert novo.buscar_conta(1).consultar_saldo() == 375
     assert len(novo.buscar_conta(1).consultar_extrato()) == 2
     assert novo.autenticar('ana', '123') is not None
-    assert abrir(novo, login='terceira').numero == 3
+    assert abrir(novo, login='terceira').numero == '3'
 
 
 def test_json_antigo_convertido_sem_perder_historico(tmp_path):
@@ -207,9 +214,9 @@ def test_json_antigo_convertido_sem_perder_historico(tmp_path):
     assert a.consultar_saldo() == 1050
     assert a.consultar_extrato()[0].valor == 1050
     assert a.consultar_extrato()[0].data == '01/01/2026 10:00'
-    assert abrir(banco, login='segunda').numero == 21
+    assert abrir(banco, login='segunda').numero == '21'
     repo.salvar(banco)
-    assert json.loads(caminho.read_text())['versao'] == 2
+    assert json.loads(caminho.read_text())['versao'] == 3
     assert repo.carregar().buscar_conta(20).consultar_saldo() == 1050
 
 
@@ -231,7 +238,7 @@ def test_paginas_publicas_e_arquivos_estaticos(web):
         assert cliente.get(url).status_code == 302
 
 
-def test_fluxo_web_e_reabertura(web):
+def test_fluxo_web_e_reabertura(web, fabrica):
     app, cliente = web
     for nome, cpf, login in [('Ana', '52998224725', 'ana'), ('Bia', '11144477735', 'bia')]:
         resposta = cliente.post('/abrir-conta', data={'nome': nome, 'cpf': cpf,
@@ -247,7 +254,8 @@ def test_fluxo_web_e_reabertura(web):
     assert app.banco.buscar_conta(2).consultar_saldo() == 3050
     assert cliente.get('/operacoes').status_code == 200
     assert b'R$ 50,00' in cliente.get('/extrato').data
-    novo = criar_app(app.repositorio.caminho)
+    app.repositorio.salvar(app.banco)
+    novo = fabrica(app.repositorio.caminho)
     assert novo.banco.buscar_conta(1).consultar_saldo() == 5000
     cliente.get('/sair')
     assert cliente.get('/painel').status_code == 302
@@ -286,8 +294,6 @@ def test_gerencia_e_filtro(web):
     cliente.post('/admin/entrar', data={'senha': 'arasaka'})
     for url in ['/admin', '/admin/agencias', '/admin/clientes', '/admin/contas']:
         assert cliente.get(url).status_code == 200
-    cliente.post('/admin/agencias', data={'codigo': '002', 'nome': 'Campus', 'cidade': 'Aracaju'})
-    assert len(app.banco.listar_agencias()) == 2
     resposta = cliente.get('/admin/contas?cpf=52998224725')
     assert b'529.982.247-25' in resposta.data
     assert b'111.444.777-35' not in resposta.data
@@ -302,17 +308,39 @@ def test_sessao_admin_nao_e_sessao_cliente(web):
     assert cliente.get('/admin').status_code == 302
 
 
-def test_modo_demo_e_persistencia(tmp_path):
-    from main import criar_demo
-    caminho = str(tmp_path / 'demo.json')
-    app = criar_demo(caminho)
-    assert len(app.banco.listar_contas()) == 3
-    assert isinstance(app.banco.buscar_conta(1), ContaCorrente)
-    assert isinstance(app.banco.buscar_conta(2), ContaPoupanca)
-    assert isinstance(app.banco.buscar_conta(3), ContaSalario)
-    assert app.banco.buscar_conta(1).consultar_saldo() == 228050
-    assert app.banco.buscar_conta(2).consultar_saldo() == 12000
-    assert app.banco.buscar_conta(3).consultar_saldo() == 150000
-    outra = criar_demo(caminho)
-    assert len(outra.banco.listar_contas()) == 3
-    assert outra.banco.montante_total() == app.banco.montante_total()
+def test_importacao_gerencia_transferencia_e_exclusao(tmp_path, fabrica):
+    agencias = []
+    for n in range(17):
+        agencias.append({'numero': str(n), 'nome': 'Agência ' + str(n),
+                         'endereco': 'Centro', 'clientes': []})
+    for indice, numero, cpf in [(0, '0001-8', '52998224725'), (16, '0002-9', '11144477735')]:
+        agencias[indice]['clientes'].append({'nome': 'Teste', 'cpf': cpf, 'contas': [
+            {'numero': numero, 'tipo': 'ContaCorrente', 'saldo': 0}]})
+    (tmp_path / 'dados_bancarios.json').write_text(json.dumps(agencias))
+    app = fabrica(str(tmp_path / 'dados_locais.json'))
+    web = app.test_client()
+    banco = app.banco
+    assert len(banco.listar_agencias()) == 17
+    origem = banco.buscar_conta('0001-8')
+    destino = banco.buscar_conta('0002-9')
+    assert destino.agencia is banco.buscar_agencia('16')
+    origem.depositar(500)
+    entrar = '/admin/contas/0001-8/entrar'
+    apagar = '/admin/contas/0001-8/apagar'
+    for url in [entrar, apagar]:
+        assert web.post(url).location.endswith('/admin/entrar')
+    web.post('/admin/entrar', data={'senha': 'arasaka'})
+    assert web.post(entrar, follow_redirects=True).status_code == 200
+    web.post(apagar)
+    assert banco.buscar_conta(origem.numero) is origem
+    web.post('/operacoes', data={'operacao': 'transferir', 'valor': '5,00',
+                                'destino': destino.numero, 'senha': 'arasaka'})
+    assert destino.consultar_saldo() == 500
+    assert origem.consultar_saldo() == 0
+    web.post(apagar)
+    assert origem.cliente.getContas() == []
+    app.repositorio.salvar(banco)
+    novo = app.repositorio.carregar()
+    assert novo.buscar_conta(origem.numero) is None
+    assert novo.buscar_conta(destino.numero).consultar_saldo() == 500
+    assert novo.buscar_cliente(origem.cliente.cpf) in novo.buscar_agencia('0').getClientes()
