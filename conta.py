@@ -345,7 +345,7 @@ class Banco:
         self.__clientes = []
         self.__agencias = []
         self.__contas = []
-        self.__proximo_numero = 1
+        self.proximo_numero = 1
 
     def listar_clientes(self):
         return self.__clientes.copy()
@@ -380,6 +380,14 @@ class Banco:
                 return conta
         return None
 
+    def apagar_conta(self, numero):
+        conta = self.buscar_conta(numero)
+        if conta is None or conta.consultar_saldo() != 0:
+            return False
+        conta.cliente.removerConta(numero)
+        self.__contas.remove(conta)
+        return True
+
     def buscar_login(self, login):
         for conta in self.__contas:
             if conta.login == login:
@@ -409,8 +417,6 @@ class Banco:
         codigo, nome, cidade = codigo.strip(), nome.strip(), cidade.strip()
         if codigo == '' or nome == '' or cidade == '':
             return None
-        if len(self.__agencias) >= 15:
-            return None
         for agencia in self.__agencias:
             if agencia.codigo == codigo:
                 return None
@@ -436,27 +442,22 @@ class Banco:
         if cliente is None:
             cliente = self.cadastrar_cliente(nome, cpf)
         if tipo in ['corrente', 'ContaCorrente']:
-            conta = ContaCorrente(self.__proximo_numero, cliente, agencia, login, senha)
+            conta = ContaCorrente(self.proximo_numero, cliente, agencia, login, senha)
         else:
-            conta = ContaPoupanca(self.__proximo_numero, cliente, agencia, login, senha)
+            conta = ContaPoupanca(self.proximo_numero, cliente, agencia, login, senha)
         self.__contas.append(conta)
         cliente.adicionarConta(conta)
         agencia.adicionarCliente(cliente)
-        self.__proximo_numero += 1
+        self.proximo_numero += 1
         return conta, 'Conta aberta com sucesso.'
 
     def importar_dados_bancarios(self, dados):
-        # no projeto vamos usar uma agência só, mas manter os clientes e as contas do arquivo.
-        if len(dados) == 0:
-            return self
-
-        dados_agencia = dados[0]
-        agencia = Agencia(dados_agencia['numero'], dados_agencia['nome'],
-                          dados_agencia.get('endereco', ''))
-        self.__agencias.append(agencia)
         maior_numero = 0
-
         for dados_agencia in dados:
+            codigo = str(dados_agencia['numero'])
+            agencia = self.cadastrar_agencia(codigo, dados_agencia['nome'], dados_agencia['endereco'])
+            if agencia is None:
+                raise ValueError('Agência inválida ou repetida: ' + codigo)
             for dados_cliente in dados_agencia.get('clientes', []):
                 cpf = limpar_cpf(dados_cliente.get('cpf', ''))
                 cliente = self.buscar_cliente(cpf)
@@ -500,7 +501,7 @@ class Banco:
                     if conta.numero.isdigit() and int(conta.numero) > maior_numero:
                         maior_numero = int(conta.numero)
 
-        self.__proximo_numero = maior_numero + 1
+        self.proximo_numero = maior_numero + 1
         return self
 
     def autenticar(self, login, senha):
@@ -542,8 +543,6 @@ class Banco:
         # pega os dados do json e monta a conta de novo como objeto
         cliente = self.buscar_cliente(dados['cpf'])
         agencia = self.buscar_agencia(dados['codigo_agencia'])
-        if agencia is None and len(self.__agencias) == 1:
-            agencia = self.__agencias[0]
         if (cliente is None or agencia is None or
                 self.buscar_conta(dados['numero']) is not None):
             return None
@@ -562,6 +561,6 @@ class Banco:
         self.__contas.append(conta)
         cliente.adicionarConta(conta)
         agencia.adicionarCliente(cliente)
-        if conta.numero.isdigit() and int(conta.numero) >= self.__proximo_numero:
-            self.__proximo_numero = int(conta.numero) + 1
+        if conta.numero.isdigit() and int(conta.numero) >= self.proximo_numero:
+            self.proximo_numero = int(conta.numero) + 1
         return conta
