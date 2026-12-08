@@ -28,6 +28,7 @@
       <thead>
         <tr>
           <th>Conta</th>
+          <th>Encerrar</th>
           <th>Titular / CPF</th>
           <th>Agência</th>
           <th>Tipo</th>
@@ -40,6 +41,13 @@
           <tr>
             <td><strong>{{ c.numero }}</strong></td>
             <td>
+              <form method="post" action="{{ url_for('admin_apagar_conta', numero=c.numero) }}"
+                    onsubmit="return confirm('Apagar a conta ' + this.dataset.numero + ' e seu extrato?')"
+                    data-numero="{{ c.numero }}">
+                <button class="btn pequeno" type="submit">Apagar conta</button>
+              </form>
+            </td>
+            <td>
               <strong>{{ c.cliente.nome }}</strong>
               <small>{{ c.cliente.cpf_formatado() }}</small>
             </td>
@@ -50,20 +58,15 @@
               <a class="link" href="{{ url_for('admin_extrato', numero=c.numero) }}">
                 Ver extrato
               </a>
+              <div><a class="link" href="{{ url_for('admin_relatorio', numero=c.numero) }}">Ver gráficos</a></div>
               <form method="post" action="{{ url_for('admin_abrir_conta', numero=c.numero) }}">
                 <button class="btn pequeno">Entrar na conta</button>
               </form>
-              {% if c.consultar_saldo() == 0 %}
-              <form method="post" action="{{ url_for('admin_apagar_conta', numero=c.numero) }}"
-                    onsubmit="return confirm('Apagar esta conta e seu extrato?')">
-                <button class="link">Apagar conta</button>
-              </form>
-              {% endif %}
             </td>
           </tr>
         {% else %}
           <tr>
-            <td colspan="6" class="vazio">Nenhuma conta encontrada.</td>
+            <td colspan="7" class="vazio">Nenhuma conta encontrada.</td>
           </tr>
         {% endfor %}
       </tbody>
