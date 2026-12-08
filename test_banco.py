@@ -216,7 +216,7 @@ def test_json_antigo_convertido_sem_perder_historico(tmp_path):
     assert a.consultar_extrato()[0].data == '01/01/2026 10:00'
     assert abrir(banco, login='segunda').numero == '21'
     repo.salvar(banco)
-    assert json.loads(caminho.read_text())['versao'] == 3
+    assert json.loads(caminho.read_text())['versao'] == 4
     assert repo.carregar().buscar_conta(20).consultar_saldo() == 1050
 
 
@@ -344,3 +344,63 @@ def test_importacao_gerencia_transferencia_e_exclusao(tmp_path, fabrica):
     assert novo.buscar_conta(origem.numero) is None
     assert novo.buscar_conta(destino.numero).consultar_saldo() == 500
     assert novo.buscar_cliente(origem.cliente.cpf) in novo.buscar_agencia('0').getClientes()
+
+
+def test_relatorio_com_transacoes_de_dias_diferentes(web):
+    from conta import Transacao
+    from relatorio import Relatorio
+    app, navegador = web
+    conta = abrir(app.banco)
+    abrir(app.banco, login='reserva', tipo='poupanca').depositar(5000)
+    conta.restaurar_historico(12000, [
+        Transacao('Saque', -1000, 'Saque', '03/10/2026 12:30'),
+        Transacao('DEPOSITO', 3000, 'Depósito', '2026-09-30')])
+    dados = Relatorio(conta).gerar()
+    assert dados['saldos'] == [130, 120]
+    assert dados['meses'] == ['2026-09', '2026-10']
+    assert dados['entradas'] == [30, 0] and dados['saidas'] == [0, 10]
+    assert dados['inclinacao'] == -3.33
+    assert [c['saldo'] for c in dados['patrimonio']] == [120, 50]
+    assert navegador.get('/relatorio').status_code == 302
+    navegador.post('/entrar', data={'login': 'ana', 'senha': '123'})
+    assert b'queda' in navegador.get('/relatorio').data
+    assert navegador.get('/graficos/plotly.js').status_code == 200
+
+
+def test_titular_apaga_so_a_propria_conta(web):
+    app, navegador = web
+    conta = abrir(app.banco)
+    outra = abrir(app.banco, login='outra')
+    conta.depositar(100)
+    navegador.post('/entrar', data={'login': 'ana', 'senha': '123'})
+    assert b'Apagar conta' in navegador.get('/painel').data
+    url = '/minha-conta/apagar'
+    navegador.post(url, data={'senha': '123'})
+    assert app.banco.buscar_conta(conta.numero) is conta
+    conta.sacar(100)
+    navegador.post(url, data={'senha': 'errada'})
+    assert app.banco.buscar_conta(conta.numero) is conta
+    navegador.post(url, data={'senha': '123', 'numero': outra.numero})
+    assert app.banco.buscar_conta(conta.numero) is None
+    assert app.banco.buscar_conta(outra.numero) is outra
+    assert navegador.get('/painel').status_code == 302
+
+
+def test_json_aninhado_preserva_transacoes_e_agencias(banco, tmp_path):
+    from conta import Transacao
+    a = abrir(banco)
+    b = abrir(banco, login='reserva', codigo='002', tipo='poupanca')
+    a.depositar(10000)
+    a.transferir(b, 5050)
+    repo = RepositorioJSON(tmp_path / 'dados_locais.json')
+    repo.salvar(banco)
+    dados = json.loads(repo.caminho.read_text())
+    for agencia in dados['agencias']:
+        assert len(agencia['clientes'][0]['contas']) == 1
+    envio = dados['agencias'][0]['clientes'][0]['contas'][0]['transacoes'][-1]
+    assert envio['valor'] == -50.50 and envio['saldo_apos'] == 49.50
+    novo = repo.carregar()
+    for conta in [a, b]:
+        restaurada = novo.buscar_conta(conta.numero)
+        assert restaurada.para_dicionario() == conta.para_dicionario()
+        assert isinstance(restaurada.consultar_extrato()[-1], Transacao)
