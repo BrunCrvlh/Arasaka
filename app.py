@@ -8,7 +8,7 @@ from conta import brl, ler_valor, ContaPoupanca
 # monta o flask e carrega o banco antes de abrir as páginas
 def criar_app(caminho_dados=None):
     app = Flask(__name__)
-    app.secret_key = 'arasaka-projeto-academico-local'
+    app.secret_key = os.environ.get('ARASAKA_SECRET_KEY') or os.urandom(32)
     app.config['ADMIN_SENHA'] = 'arasaka'
     if caminho_dados is None:
         pasta_projeto = os.path.dirname(__file__)
@@ -21,7 +21,6 @@ def criar_app(caminho_dados=None):
     app.banco = banco
     app.repositorio = repositorio
     app.add_template_filter(brl, 'brl')
-    atexit.register(repositorio.salvar, banco)
 
     # eessas funções ajudam a conferir o acesso às páginas.
     # pega o número da conta e procura no banco.
@@ -114,11 +113,16 @@ def criar_app(caminho_dados=None):
         if request.method == 'POST':
             operacao = request.form.get('operacao', '')
             valor = ler_valor(request.form.get('valor', ''))
+            senha = request.form.get('senha', '')
+            if session.get('admin'):
+                senha_correta = senha == app.config['ADMIN_SENHA']
+            else:
+                senha_correta = conta.autenticar(senha)
             if operacao not in ['depositar', 'sacar', 'transferir']:
                 flash('Escolha uma operação disponível.', 'erro')
             elif valor is None or valor <= 0:
                 flash('Digite um valor maior que zero, com até duas casas decimais e sem milhar.', 'erro')
-            elif operacao != 'depositar' and not conta.autenticar(request.form.get('senha', '')):
+            elif operacao != 'depositar' and not senha_correta:
                 flash('Senha de confirmação incorreta. Nenhum valor foi movimentado.', 'erro')
             elif operacao == 'depositar':
                 if conta.depositar(valor):
@@ -132,9 +136,7 @@ def criar_app(caminho_dados=None):
                     flash('Saldo insuficiente para este saque.', 'erro')
             else:
                 texto = request.form.get('destino', '').strip()
-                destino = None
-                if texto.isascii() and texto.isdigit():
-                    destino = banco.buscar_conta(int(texto))
+                destino = banco.buscar_conta(texto)
                 if destino is None:
                     flash('Conta de destino não encontrada. Confira o número.', 'erro')
                 elif destino is conta:
@@ -155,6 +157,26 @@ def criar_app(caminho_dados=None):
             return exigir_login()
 
         return mostrar_extrato(conta, 'extrato')
+
+    @app.post('/admin/contas/<numero>/entrar')
+    def admin_abrir_conta(numero):
+        if not session.get('admin'):
+            return exigir_gerencia()
+        if banco.buscar_conta(numero) is None:
+            flash('Conta não encontrada.', 'erro')
+            return redirect(url_for('admin_contas'))
+        session['numero'] = numero
+        return redirect(url_for('painel'))
+
+    @app.post('/admin/contas/<numero>/apagar')
+    def admin_apagar_conta(numero):
+        if not session.get('admin'):
+            return exigir_gerencia()
+        if banco.apagar_conta(numero):
+            flash('Conta ' + numero + ' apagada.', 'ok')
+        else:
+            flash('Confira se a conta existe e se o saldo está zerado.', 'erro')
+        return redirect(url_for('admin_contas'))
 
     @app.route('/admin/contas/<numero>/extrato')
     def admin_extrato(numero):
@@ -225,6 +247,7 @@ def criar_app(caminho_dados=None):
     def admin_contas():
         if not session.get('admin'):
             return exigir_gerencia()
+        session.pop('numero', None)
         filtro = request.args.get('cpf', '').strip()
         return render_template('admin_contas.html', contas=banco.listar_contas(filtro),
                                filtro=filtro, pagina='contas')
@@ -232,7 +255,8 @@ def criar_app(caminho_dados=None):
     return app
 
 
-app = criar_app()
+app = criar_app(os.environ.get('ARASAKA_DADOS'))
+atexit.register(app.repositorio.salvar, app.banco)
 
 if __name__ == '__main__':
     app.run(debug=True, use_reloader=False)
