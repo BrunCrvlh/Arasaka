@@ -404,3 +404,20 @@ def test_json_aninhado_preserva_transacoes_e_agencias(banco, tmp_path):
         restaurada = novo.buscar_conta(conta.numero)
         assert restaurada.para_dicionario() == conta.para_dicionario()
         assert isinstance(restaurada.consultar_extrato()[-1], Transacao)
+
+
+def test_acoes_na_lista_da_gerencia(web):
+    app, navegador = web
+    conta = abrir(app.banco)
+    conta.depositar(123)
+    url = '/admin/contas/' + conta.numero + '/relatorio'
+    assert navegador.get(url).location.endswith('/admin/entrar')
+    navegador.post('/admin/entrar', data={'senha': 'arasaka'})
+    html = navegador.get('/admin/contas').get_data(as_text=True)
+    assert html.index('>Apagar conta<') < html.index('<strong>' + conta.cliente.nome)
+    assert 'href="' + url + '"' in html
+    relatorio = navegador.get(url).get_data(as_text=True)
+    for grafico in ['pizza', 'barras', 'linha']:
+        assert 'id="' + grafico + '"' in relatorio
+    assert 'Voltar às contas' in relatorio
+    assert navegador.get('/painel').status_code == 302
