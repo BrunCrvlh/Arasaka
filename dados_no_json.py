@@ -1,7 +1,7 @@
 import json
 import os
 from cliente import limpar_cpf
-from conta import Banco, Movimentacao
+from conta import Banco, Transacao
 
 
 # essa classe cuida de salvar e carregar, pra não misturar isso com as operações
@@ -11,17 +11,39 @@ class RepositorioJSON:
 
     # transforma os objetos em dicionários e salva tudo no mesmo arquivo
     def salvar(self, banco):
-        clientes, agencias, contas = [], [], []
-        for cliente in banco.listar_clientes():
-            clientes.append(cliente.para_dicionario())
+        agencias = []
+        vinculados = set()
         for agencia in banco.listar_agencias():
-            agencias.append(agencia.para_dicionario())
-        for conta in banco.listar_contas():
-            contas.append(conta.para_dicionario())
-        # esse 2 só avisa que os valores já estão em centavos, diferente do json antigo
-        dados = {'versao': 3, 'proximo_numero': banco.proximo_numero, 'clientes': clientes, 'agencias': agencias, 'contas': contas}
-        with open(self.caminho, 'w', encoding='utf-8') as arquivo:
+            clientes = []
+            for cliente in agencia.getClientes():
+                vinculados.add(cliente.cpf)
+                contas = [self.exportar_conta(c) for c in cliente.getContas() if c.agencia is agencia]
+                clientes.append({'nome': cliente.nome, 'cpf': cliente.cpf, 'telefone': cliente.telefone,
+                                 'email': cliente.email, 'contas': contas})
+            agencias.append({'numero': agencia.numero, 'nome': agencia.nome,
+                             'endereco': agencia.endereco, 'clientes': clientes})
+
+        dados = {'versao': 4, 'proximo_numero': banco.proximo_numero, 'agencias': agencias,
+                 'clientes_sem_agencia': [c.para_dicionario() for c in banco.listar_clientes()
+                                         if c.cpf not in vinculados]}
+        temporario = str(self.caminho) + '.tmp'
+        with open(temporario, 'w', encoding='utf-8') as arquivo:
             json.dump(dados, arquivo, ensure_ascii=False, indent=2)
+        os.replace(temporario, self.caminho)
+
+    def exportar_conta(self, conta):
+        dados = conta.para_dicionario()
+        del dados['cpf'], dados['codigo_agencia']
+        dados['tipo'] = type(conta).__name__
+        for campo in ['saldo', 'limiteChequeEspecial', 'tarifaMensal']:
+            if campo in dados:
+                dados[campo] /= 100
+        dados['transacoes'] = dados.pop('extrato')
+        for item in dados['transacoes']:
+            item['valor'] /= 100
+            if item['saldo_apos'] is not None:
+                item['saldo_apos'] /= 100
+        return dados
 
     # abre o arquivo e reconstrói o banco; se ainda não tem arquivo, começa vazio
     def carregar(self):
@@ -43,6 +65,12 @@ class RepositorioJSON:
                 if dados and dados != [[], [], []]:
                     break
         if not dados:
+            return banco
+        if isinstance(dados, dict) and dados.get('versao') == 4:
+            banco.importar_dados_bancarios(dados['agencias'], arquivo_local=True)
+            banco.proximo_numero = max(banco.proximo_numero, dados['proximo_numero'])
+            for cliente in dados.get('clientes_sem_agencia', []):
+                banco.restaurar_cliente(cliente)
             return banco
         if isinstance(dados, list) and isinstance(dados[0], dict):
             banco.importar_dados_bancarios(dados)
@@ -91,7 +119,7 @@ class RepositorioJSON:
                     valor = round(valor * 100)
                     if saldo_apos is not None:
                         saldo_apos = round(saldo_apos * 100)
-                movimentos.append(Movimentacao(linha['tipo'], valor, linha['descricao'],
+                movimentos.append(Transacao(linha['tipo'], valor, linha['descricao'],
                                               linha['data'], saldo_apos))
             conta.restaurar_historico(saldo, movimentos)
         if not antigo:
