@@ -100,6 +100,17 @@ def criar_app(caminho_dados=None):
         dados = Relatorio(conta).gerar()
         return render_template('relatorio.html', conta=conta, dados=dados)
 
+    @app.get('/admin/contas/<numero>/relatorio')
+    def admin_relatorio(numero):
+        if not session.get('admin'):
+            return exigir_gerencia()
+        conta = banco.buscar_conta(numero)
+        if conta is None:
+            flash('Conta não encontrada.', 'erro')
+            return redirect(url_for('admin_contas'))
+        return render_template('relatorio.html', conta=conta, dados=Relatorio(conta).gerar(),
+                               gerencia=True, pagina='contas')
+
     @app.get('/graficos/plotly.js')
     def plotly_js():
         return send_from_directory(os.path.join(os.path.dirname(plotly.__file__), 'package_data'),
