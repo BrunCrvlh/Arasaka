@@ -31,5 +31,6 @@ class Agencia:
 # transforma os dados da agencia em um dicionario, que pode se transformad e salvo no JSON
     def para_dicionario(self):
         return {'Codigo da agencia': self.codigo,
-                'Nome da agencia': self.nome, 'Cidade': self.cidade}
+                'Nome da agencia': self.nome, 'Cidade': self.cidade,
+                'clientes': [cliente.cpf for cliente in self.clientes]}
 
