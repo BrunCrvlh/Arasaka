@@ -1,5 +1,6 @@
 import json
 import os
+from cliente import limpar_cpf
 from conta import Banco, Movimentacao
 
 
@@ -18,47 +19,47 @@ class RepositorioJSON:
         for conta in banco.listar_contas():
             contas.append(conta.para_dicionario())
         # esse 2 só avisa que os valores já estão em centavos, diferente do json antigo
-        dados = {'versao': 2, 'clientes': clientes, 'agencias': agencias, 'contas': contas}
+        dados = {'versao': 3, 'proximo_numero': banco.proximo_numero, 'clientes': clientes, 'agencias': agencias, 'contas': contas}
         with open(self.caminho, 'w', encoding='utf-8') as arquivo:
             json.dump(dados, arquivo, ensure_ascii=False, indent=2)
 
     # abre o arquivo e reconstrói o banco; se ainda não tem arquivo, começa vazio
     def carregar(self):
         banco = Banco('Arasaka Bank')
-        dados = None
-        caminho_leitura = self.caminho
-        if not os.path.exists(caminho_leitura) and os.path.basename(caminho_leitura) == 'dados_locais.json':
-            caminho_legado = os.path.join(os.path.dirname(os.path.abspath(caminho_leitura)), 'dados.json')
-            if os.path.exists(caminho_legado):
-                caminho_leitura = caminho_legado
-        if os.path.exists(caminho_leitura) and os.path.getsize(caminho_leitura) > 0:
-            with open(caminho_leitura, 'r', encoding='utf-8') as arquivo:
-                dados = json.load(arquivo)
-
-        # o arquivo do professor fica local, porque tem dados pessoais dos clientes
         pasta = os.path.dirname(os.path.abspath(self.caminho))
-        caminho_professor = os.path.join(pasta, 'dados_bancarios.json')
-        banco_vazio = dados is None or dados == [[], [], []]
-        if not banco_vazio and type(dados) == dict:
-            banco_vazio = (len(dados.get('clientes', [])) == 0 and
-                           len(dados.get('agencias', [])) == 0 and
-                           len(dados.get('contas', [])) == 0)
-        usa_dados_do_professor = os.path.basename(self.caminho) in [
-            'dados_locais.json', 'dados.json'
-        ]
-        if banco_vazio and usa_dados_do_professor and os.path.exists(caminho_professor):
-            with open(caminho_professor, 'r', encoding='utf-8') as arquivo:
-                dados_professor = json.load(arquivo)
-            banco.importar_dados_bancarios(dados_professor)
+        local = self.caminho
+        fontes = []
+        if os.path.basename(local) == 'dados_locais.json':
+            fontes = [os.path.join(pasta, 'dados_bancarios.json'), os.path.join(pasta, 'dados.json')]
+
+        def ler(caminho):
+            with open(caminho, encoding='utf-8') as arquivo:
+                return json.load(arquivo)
+
+        dados = None
+        for caminho in [local] + fontes:
+            if os.path.isfile(caminho) and os.path.getsize(caminho):
+                dados = ler(caminho)
+                if dados and dados != [[], [], []]:
+                    break
+        if not dados:
+            return banco
+        if isinstance(dados, list) and isinstance(dados[0], dict):
+            banco.importar_dados_bancarios(dados)
             for conta in banco.listar_contas():
                 if conta.tipo == 'poupanca':
                     conta.completar_rendimentos_historicos()
-            # o primeiro salvamento acontece quando o programa fechar
-            self.caminho = os.path.join(pasta, 'dados_locais.json')
             return banco
 
-        if dados is None:
-            return banco
+        # Os saldos e extratos vêm do arquivo local. Só recuperamos os vínculos
+        # com as agências quando o arquivo foi salvo pela versão antiga.
+        if isinstance(dados, dict) and dados.get('versao', 2) < 3:
+            for caminho in fontes:
+                if os.path.isfile(caminho):
+                    origem = ler(caminho)
+                    if origem and isinstance(origem, list) and isinstance(origem[0], dict):
+                        self.recuperar_agencias(dados, origem)
+                        break
         # o json antigo era uma lista com três listas dentro, isso aqui então é pra ainda aceitar ele
         antigo = type(dados) == list
         if antigo:
@@ -68,8 +69,12 @@ class RepositorioJSON:
         for cliente in clientes:
             banco.restaurar_cliente(cliente)
         for agencia in agencias:
-            banco.cadastrar_agencia(agencia['Codigo da agencia'],
-                                    agencia['Nome da agencia'], agencia['Cidade'])
+            criada = banco.cadastrar_agencia(agencia['Codigo da agencia'],
+                                            agencia['Nome da agencia'], agencia['Cidade'])
+            for cpf in agencia.get('clientes', []):
+                cliente = banco.buscar_cliente(cpf)
+                if cliente:
+                    criada.adicionarCliente(cliente)
         for dados_conta in contas:
             conta = banco.restaurar_conta(dados_conta)
             if conta is None:
@@ -89,4 +94,25 @@ class RepositorioJSON:
                 movimentos.append(Movimentacao(linha['tipo'], valor, linha['descricao'],
                                               linha['data'], saldo_apos))
             conta.restaurar_historico(saldo, movimentos)
+        if not antigo:
+            banco.proximo_numero = max(banco.proximo_numero, dados.get('proximo_numero', 1))
         return banco
+
+    def recuperar_agencias(self, dados, origem):
+        agencias = {a['Codigo da agencia']: a for a in dados['agencias']}
+        destinos = {}
+        for item in origem:
+            codigo = str(item['numero'])
+            if codigo not in agencias:
+                agencias[codigo] = {'Codigo da agencia': codigo, 'Nome da agencia': item['nome'],
+                                   'Cidade': item['endereco']}
+            clientes = item.get('clientes', [])
+            agencias[codigo]['clientes'] = [c['cpf'] for c in clientes]
+            for cliente in clientes:
+                for conta in cliente.get('contas', []):
+                    destinos[(str(conta['numero']), limpar_cpf(cliente['cpf']))] = codigo
+        dados['agencias'] = list(agencias.values())
+        for conta in dados['contas']:
+            chave = (str(conta['numero']), limpar_cpf(conta['cpf']))
+            if chave in destinos:
+                conta['codigo_agencia'] = destinos[chave]
