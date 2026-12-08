@@ -44,7 +44,7 @@ def brl(valor):
 
 
 # cada depósito, saque ou transferência vira uma movimentação no extrato
-class Movimentacao:
+class Transacao:
     def __init__(self, tipo, valor, descricao, data=None, saldo_apos=None):
         self.tipo = tipo
         self.valor = valor
@@ -58,10 +58,21 @@ class Movimentacao:
     def entrada(self):
         return self.valor > 0
 
+    def dia(self):
+        for formato in ['%Y-%m-%d', '%d/%m/%Y']:
+            try:
+                return datetime.strptime(self.data[:10], formato).date()
+            except ValueError:
+                continue
+        return None
+
     def para_dicionario(self):
         return {'tipo': self.tipo, 'valor': self.valor,
                 'descricao': self.descricao, 'data': self.data,
                 'saldo_apos': self.saldo_apos}
+
+
+Movimentacao = Transacao  # mantém os imports das etapas anteriores
 
 
 # essa é a base dos dois tipos de conta, com as operações que eles têm em comum e conta herda ABC por ser uma classe abstrata.
@@ -91,7 +102,7 @@ class Conta(ABC):
 
     # monta a movimentação e coloca no extrato com o saldo daquele momento
     def registrar(self, tipo, valor, descricao):
-        movimento = Movimentacao(tipo, valor, descricao, saldo_apos = self.__saldo)
+        movimento = Transacao(tipo, valor, descricao, saldo_apos = self.__saldo)
         self.__extrato.append(movimento)
 
     def getSaldo(self):
@@ -232,7 +243,7 @@ class ContaPoupanca(Conta):
         if rendimento > 0:
             data = datetime.now().strftime('%Y-%m-%d')
             movimentos = self.consultar_extrato()
-            movimentos.append(Movimentacao(
+            movimentos.append(Transacao(
                 'RENDIMENTO', rendimento, 'Rendimento mensal da poupança',
                 data, saldo + rendimento))
             self.restaurar_historico(saldo + rendimento, movimentos)
@@ -284,7 +295,7 @@ class ContaPoupanca(Conta):
                     elif mes == 2:
                         ultimo_dia = 29 if ano % 4 == 0 and (ano % 100 != 0 or ano % 400 == 0) else 28
                     data_rendimento = chave_mes + '-' + str(ultimo_dia).zfill(2)
-                    novo_extrato.append(Movimentacao(
+                    novo_extrato.append(Transacao(
                         'RENDIMENTO', rendimento, 'Rendimento mensal da poupança',
                         data_rendimento, saldo))
                     quantidade_rendimentos += 1
@@ -451,7 +462,7 @@ class Banco:
         self.proximo_numero += 1
         return conta, 'Conta aberta com sucesso.'
 
-    def importar_dados_bancarios(self, dados):
+    def importar_dados_bancarios(self, dados, arquivo_local=False):
         maior_numero = 0
         for dados_agencia in dados:
             codigo = str(dados_agencia['numero'])
@@ -488,12 +499,17 @@ class Banco:
                     for transacao in dados_conta.get('transacoes', []):
                         valor = round(float(transacao.get('valor', 0)) * 100)
                         tipo_mov = transacao.get('tipo', 'MOVIMENTAÇÃO')
-                        if tipo_mov in ['SAQUE', 'PIX_ENVIADO', 'PAGAMENTO']:
+                        if not arquivo_local and tipo_mov in ['SAQUE', 'PIX_ENVIADO', 'PAGAMENTO']:
                             valor = -valor
                         saldo_calculado += valor
-                        movimentos.append(Movimentacao(
-                            tipo_mov, valor, tipo_mov.replace('_', ' ').capitalize(),
-                            transacao.get('data'), saldo_calculado))
+                        saldo_apos = saldo_calculado
+                        if arquivo_local:
+                            saldo_apos = transacao.get('saldo_apos')
+                            if saldo_apos is not None:
+                                saldo_apos = round(saldo_apos * 100)
+                        descricao = transacao.get('descricao', tipo_mov.replace('_', ' ').capitalize())
+                        movimentos.append(Transacao(tipo_mov, valor, descricao,
+                                                    transacao.get('data'), saldo_apos))
                     saldo = round(float(dados_conta.get('saldo', 0)) * 100)
                     conta.restaurar_historico(saldo, movimentos)
                     self.__contas.append(conta)
