@@ -1,0 +1,55 @@
+{% extends 'base.html' %}
+{% block conteudo %}
+<a class="link" href="{{ url_for('admin_contas' if gerencia else 'painel') }}">← {{ 'Voltar às contas' if gerencia else 'Voltar à conta' }}</a>
+<h1>Relatório financeiro</h1>
+<section class="card">
+  <h2>Patrimônio de {{ conta.cliente.nome }}</h2>
+  <p>Participação de cada conta com saldo positivo.</p>
+  {% if dados.patrimonio %}<div id="pizza"></div>
+  {% else %}<p>Nenhuma conta com saldo positivo.</p>{% endif %}
+</section>
+<section class="card">
+  <h2>Entradas e saídas mensais · Conta {{ conta.numero }}</h2>
+  {% if dados.meses %}<div id="barras"></div>
+  {% else %}<p>Ainda não há movimentações para comparar.</p>{% endif %}
+</section>
+<section class="card">
+  <h2>Evolução do saldo · Conta {{ conta.numero }}</h2>
+  {% if dados.dias %}<div id="linha"></div>{% endif %}
+  {% if dados.inclinacao is none %}
+    <p>A tendência precisa de movimentações em pelo menos dois dias diferentes.</p>
+  {% elif dados.inclinacao == 0 %}
+    <p>Tendência estável no período, com variação estimada inferior a um centavo por dia.</p>
+  {% else %}
+    <p>A reta indica {{ 'crescimento' if dados.inclinacao > 0 else 'queda' }} de
+       R$ {{ ('%.2f'|format(dados.inclinacao|abs))|replace('.', ',') }} por dia no período observado.</p>
+  {% endif %}
+</section>
+<script src="{{ url_for('plotly_js') }}"></script>
+<script>
+const dados = {{ dados|tojson }};
+const opcoes = {responsive: true, displayModeBar: false};
+const layout = {height: 320, margin: {l: 65, r: 15, t: 15, b: 65},
+                legend: {orientation: 'h'}, yaxis: {title: {text: 'R$'}}};
+if (dados.patrimonio.length) {
+  Plotly.newPlot('pizza', [{type: 'pie', hole: 0.35,
+    labels: dados.patrimonio.map(c => 'Conta ' + c.conta),
+    values: dados.patrimonio.map(c => c.saldo)}], layout, opcoes);
+}
+if (dados.meses.length) {
+  Plotly.newPlot('barras', [
+    {type: 'bar', name: 'Entradas', x: dados.meses, y: dados.entradas, marker: {color: '#147456'}},
+    {type: 'bar', name: 'Saídas', x: dados.meses, y: dados.saidas, marker: {color: '#aa403e'}}
+  ], {...layout, barmode: 'group', xaxis: {type: 'category'}}, opcoes);
+}
+if (dados.dias.length) {
+  const series = [{type: 'scatter', mode: 'lines+markers', name: 'Saldo ao fim do dia',
+                   x: dados.dias, y: dados.saldos}];
+  if (dados.tendencia.length) {
+    series.push({type: 'scatter', mode: 'lines', name: 'Tendência', line: {dash: 'dash'},
+                 x: dados.dias, y: dados.tendencia});
+  }
+  Plotly.newPlot('linha', series, layout, opcoes);
+}
+</script>
+{% endblock %}
